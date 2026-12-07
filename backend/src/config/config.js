@@ -1,0 +1,64 @@
+// Loads and checks environment variables once, at startup.
+// Values are never logged.
+const path = require('path');
+
+// backend/.env, regardless of the working directory the server is started from.
+require('dotenv').config({ path: path.join(__dirname, '..', '..', '.env'), quiet: true });
+
+const REQUIRED = ['MONGO_URI', 'JWT_SECRET'];
+const missing = REQUIRED.filter((name) => !process.env[name] || !process.env[name].trim());
+if (missing.length > 0) {
+  console.error(`Refusing to start: missing required env var(s): ${missing.join(', ')}. See backend/.env.example.`);
+  process.exit(1);
+}
+
+const parseBool = (value, fallback) => {
+  if (value === undefined || value.trim() === '') return fallback;
+  return !['false', '0', 'no', 'off'].includes(value.trim().toLowerCase());
+};
+
+// Express 'trust proxy' setting. Unset/false: trust no proxy (req.ip is the
+// socket address). A number is a hop count (1 = one reverse proxy such as
+// Nginx in front). Any other string is passed through (e.g. 'loopback' or a
+// comma-separated list of proxy IPs/subnets).
+const parseTrustProxy = (value) => {
+  if (value === undefined || value.trim() === '' || value.trim().toLowerCase() === 'false') return false;
+  const v = value.trim();
+  if (/^\d+$/.test(v)) return Number(v);
+  if (v.toLowerCase() === 'true') return true;
+  return v;
+};
+
+const config = {
+  port: Number(process.env.PORT) || 5000,
+  mongoUri: process.env.MONGO_URI,
+  jwtSecret: process.env.JWT_SECRET,
+  jwtExpiresIn: '1h',
+  clientOrigins: (process.env.CLIENT_ORIGIN || 'http://localhost:5173')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean),
+  trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
+  gemini: {
+    apiKey: process.env.GEMINI_API_KEY,
+    // gemini-1.5-flash is retired. Default chosen from ListModels on 2026-12-07.
+    model: (process.env.GEMINI_MODEL || 'gemini-3.6-flash').trim(),
+  },
+  tts: {
+    enabled: parseBool(process.env.TTS_ENABLED, true),
+    apiKey: process.env.OPENAI_API_KEY,
+    // NOTE: OpenAI has scheduled tts-1 to shut down on 2027-01-06.
+    // Point TTS_MODEL at a supported model before then.
+    model: (process.env.TTS_MODEL || 'tts-1').trim(),
+    voice: (process.env.TTS_VOICE || 'nova').trim(),
+  },
+};
+
+if (!config.gemini.apiKey) {
+  console.warn('Warning: GEMINI_API_KEY is not set; POST /api/messages will return 502.');
+}
+if (config.tts.enabled && !config.tts.apiKey) {
+  console.warn('Warning: OPENAI_API_KEY is not set; replies will have no server audio (browser speech fallback).');
+}
+
+module.exports = config;

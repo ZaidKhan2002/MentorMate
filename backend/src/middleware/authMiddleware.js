@@ -1,19 +1,18 @@
 const jwt = require('jsonwebtoken');
-const dotenv = require('dotenv');
-
-dotenv.config();
+const config = require('../config/config');
 
 const authMiddleware = (req, res, next) => {
-  const token = req.header('Authorization')?.replace('Bearer ', '');
+  const header = req.header('Authorization') || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
   if (!token) {
     return res.status(401).json({ error: 'No token provided' });
   }
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    req.user = decoded;
-    next();
-  } catch (error) {
-    res.status(401).json({ error: 'Invalid token' });
+    const decoded = jwt.verify(token, config.jwtSecret, { algorithms: ['HS256'] });
+    req.user = { id: decoded.id };
+    return next();
+  } catch {
+    return res.status(401).json({ error: 'Invalid or expired token' });
   }
 };
 
