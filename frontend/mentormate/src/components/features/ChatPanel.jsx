@@ -1,7 +1,9 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import { BASE_URL } from '../../constants/constant';
+import { useAuth } from '../../context/auth-context';
+import { speak } from '../../utils/speak';
 
 const ChatPanel = ({ isUser, title, messages, setMessages }) => {
   const [input, setInput] = useState('');
@@ -11,6 +13,7 @@ const ChatPanel = ({ isUser, title, messages, setMessages }) => {
   const recognitionRef = useRef(null);
   const messagesEndRef = useRef(null);
   const navigate = useNavigate();
+  const { logout } = useAuth();
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -38,43 +41,64 @@ const ChatPanel = ({ isUser, title, messages, setMessages }) => {
     }
   }, []);
 
+  // Play the reply once. With no server audio (TTS disabled or failed), or if
+  // the browser blocks playback, fall back to the browser's speechSynthesis.
+  const playReply = (text, audioSrc) => {
+    if (!audioSrc) {
+      speak(text);
+      return;
+    }
+    new Audio(audioSrc).play().catch(() => {
+      if (!speak(text)) setError('Failed to play audio');
+    });
+  };
+
   const handleSend = async (e) => {
     e.preventDefault();
-    if (!input.trim()) return;
+    const text = input.trim();
+    if (!text) return;
 
-    const tempMessage = { _id: Date.now(), text: input, isMentor: false, createdAt: new Date() };
+    const token = localStorage.getItem('token');
+    if (!token) {
+      logout();
+      navigate('/');
+      return;
+    }
+
+    const tempMessage = { _id: `temp-${Date.now()}`, text, isMentor: false, createdAt: new Date() };
     setMessages((prev) => [...prev, tempMessage]);
     setInput('');
+    setError('');
     setIsLoading(true);
 
     try {
-      const token = localStorage.getItem('token');
-      if (!token) {
-        setError('Please log in again');
-        return navigate('/');
-      }
-
       const response = await axios.post(
-        BASE_URL+ 'api/messages',
-        { text: input },
+        `${BASE_URL}/messages`,
+        { text },
         { headers: { Authorization: `Bearer ${token}` } }
       );
 
       const { userMessage, mentorMessage, audio } = response.data;
+      const audioSrc = audio ? `data:audio/mpeg;base64,${audio}` : null;
 
       setMessages((prev) => [
         ...prev.filter((msg) => msg._id !== tempMessage._id),
         { ...userMessage, isMentor: false },
-        { ...mentorMessage, isMentor: true, audio: `data:audio/mpeg;base64,${audio}` },
+        { ...mentorMessage, isMentor: true, audio: audioSrc },
       ]);
-      setIsLoading(false);
 
-      const audioElement = new Audio(`data:audio/mpeg;base64,${audio}`);
-      audioElement.play().catch(() => setError('Failed to play audio'));
+      playReply(mentorMessage.text, audioSrc);
     } catch (err) {
-      setError(err.response?.status === 401 ? 'Invalid session, please log in' : 'Failed to send message');
+      setMessages((prev) => prev.filter((msg) => msg._id !== tempMessage._id));
+      if (err.response?.status === 401) {
+        logout();
+        navigate('/');
+        return;
+      }
+      setInput(text);
+      setError(err.response?.data?.error || 'Failed to send message');
+    } finally {
       setIsLoading(false);
-      if (err.response?.status === 401) navigate('/');
     }
   };
 
@@ -115,15 +139,9 @@ const ChatPanel = ({ isUser, title, messages, setMessages }) => {
                   {new Date(msg.createdAt).toLocaleTimeString()}
                 </span>
                 {msg.isMentor && msg.audio && (
-                  <div className="mt-3 flex items-center gap-3">
-                    <button
-                      onClick={() => new Audio(msg.audio).play()}
-                      className="p-2 bg-blue-600 text-white rounded-full hover:bg-blue-700 transition-colors"
-                      title="Play Audio"
-                    >
-                      ▶️
-                    </button>
-                    <audio controls autoPlay src={msg.audio} className="w-full h-9 rounded-md" />
+                  <div className="mt-3">
+                    {/* No autoPlay: the reply is played once in handleSend; controls allow replay. */}
+                    <audio controls src={msg.audio} className="w-full h-9 rounded-md" />
                   </div>
                 )}
               </div>

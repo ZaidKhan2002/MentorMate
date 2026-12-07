@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import { BASE_URL } from '../../constants/constant';
+import { useAuth } from '../../context/auth-context';
 
 const AuthForm = () => {
   const [isLogin, setIsLogin] = useState(true);
@@ -10,21 +11,20 @@ const AuthForm = () => {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const navigate = useNavigate();
+  const { login } = useAuth();
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
     
-    const url = `${BASE_URL}${isLogin ? 'login' : 'signup'}`;
+    const url = `${BASE_URL}/auth/${isLogin ? 'login' : 'signup'}`;
     const payload = isLogin ? { email, password } : { username, email, password };
 
     try {
       const response = await axios.post(url, payload);
       const { token, user } = response.data;
       
-      localStorage.setItem('token', token);
-      localStorage.setItem('user', JSON.stringify(user));
-      
+      login(token, user);
       navigate('/chat');
     } catch (err) {
       setError(err.response?.data?.error || 'Something went wrong');
@@ -64,6 +64,7 @@ const AuthForm = () => {
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             className="w-full p-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+            minLength={isLogin ? undefined : 8}
             required
           />
         </div>
@@ -78,7 +79,11 @@ const AuthForm = () => {
       <p className="mt-4 text-center text-sm text-gray-600">
         {isLogin ? "Don't have an account?" : 'Already have an account?'}
         <button
-          onClick={() => setIsLogin(!isLogin)}
+          type="button"
+          onClick={() => {
+            setIsLogin(!isLogin);
+            setError('');
+          }}
           className="ml-1 text-blue-500 hover:underline"
         >
           {isLogin ? 'Sign Up' : 'Login'}

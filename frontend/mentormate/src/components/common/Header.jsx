@@ -1,13 +1,13 @@
-import { useContext } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AuthContext } from '../../context/AuthContext';
+import { useAuth } from '../../context/auth-context';
 import Button from './Button';
 
 const Header = () => {
-  const { logout } = useContext(AuthContext);
+  const { logout } = useAuth();
   const navigate = useNavigate();
 
   const handleLogout = () => {
+    window.speechSynthesis?.cancel();
     logout();
     navigate('/');
   };
