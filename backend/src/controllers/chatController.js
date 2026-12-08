@@ -1,6 +1,7 @@
 const Chat = require('../models/Chat');
 const Message = require('../models/Message');
 const { generateMentorReply } = require('../services/gemini');
+const { loadRecentHistory } = require('../services/history');
 const { synthesizeSpeech } = require('../services/tts');
 const logError = require('../utils/logError');
 
@@ -53,14 +54,15 @@ exports.sendMessage = async (req, res) => {
 
   const chat = await findOwnedChat(req.params.id, req.user.id);
   if (!chat) return notFound(res);
-  const isFirstMessage = !(await Message.exists({ chatId: chat._id }));
+  const history = await loadRecentHistory(chat._id);
+  const isFirstMessage = history.length === 0;
 
-  // 1. Ask Gemini first. On failure nothing is saved.
+  // 1. Ask Gemini first, with the recent conversation as context. On failure
+  //    (after retries; the service logs each attempt) nothing is saved.
   let reply;
   try {
-    reply = await generateMentorReply(content);
-  } catch (err) {
-    logError('gemini', err);
+    reply = await generateMentorReply(history, content);
+  } catch {
     return res.status(502).json({ error: 'The mentor is unavailable right now. Please try again.' });
   }
 
