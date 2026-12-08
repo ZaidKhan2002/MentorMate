@@ -1,35 +1,41 @@
 # MentorMate
 
-MentorMate is a chat app where you talk to an AI mentor. You type (or dictate,
-in browsers that support speech recognition) a question; the backend asks
-Google Gemini for a short mentoring reply, saves both messages in MongoDB, and
-returns the reply with spoken audio from OpenAI text-to-speech. If server audio
-is unavailable, the browser reads the reply aloud instead.
+MentorMate is a chat app where you talk to an AI mentor. Conversations are
+saved as separate chats you can list, reopen and delete. You type (or dictate,
+in browsers that support speech recognition) a question; the backend sends it
+to Google Gemini together with the recent conversation, saves the question and
+the reply in MongoDB, and returns the reply with spoken audio from OpenAI
+text-to-speech. If server audio is unavailable, the browser reads the reply
+aloud instead.
 
 ## Architecture
 
 ```
-browser (React, Vite)                 backend (Node.js, Express 5)            external
-─────────────────────                 ───────────────────────────             ────────
-AuthPage ── POST /api/auth/signup ──▶ zod validation ─▶ authController ─────▶ MongoDB (users)
-         ── POST /api/auth/login  ──▶   bcrypt + JWT (1h)
-ChatPage ── GET  /api/messages    ──▶ JWT middleware ─▶ messageController ──▶ MongoDB (messages)
-         ── POST /api/messages    ──▶   1. Gemini generateContent ─────────▶ Google Gemini
-                                        2. save user message + reply
-                                        3. OpenAI /v1/audio/speech ────────▶ OpenAI TTS
-         ◀── { userMessage, mentorMessage, audio: base64 mp3 | null }
-plays mp3 once, or speechSynthesis if audio is null / playback fails
+browser (React, Vite)                     backend (Node.js, Express 5)               external
+─────────────────────                     ───────────────────────────                ────────
+AuthPage ── POST /api/auth/signup|login ─▶ zod ─▶ authController (bcrypt, JWT 1h) ─▶ MongoDB users
+ChatPage
+  sidebar ─ GET  /api/chats ─────────────▶ JWT ─▶ chatController ──────────────────▶ MongoDB chats
+          ─ DELETE /api/chats/:id
+  thread  ─ GET  /api/chats/:id ─────────▶   owner check (else 404) ───────────────▶ MongoDB messages
+          ─ POST /api/chats  (first message of a new chat)
+          ─ POST /api/chats/:id/messages ▶   1. load last HISTORY_LIMIT messages
+                                             2. Gemini generateContent, with retry ─▶ Google Gemini
+                                             3. save user message + reply, bump chat
+                                             4. OpenAI /v1/audio/speech ───────────▶ OpenAI TTS
+          ◀── { chat, userMessage, modelMessage, audio: base64 mp3 | null }
+  plays a NEW reply once (mp3, or speechSynthesis if audio is null / playback fails)
 ```
 
-- **Frontend:** `frontend/mentormate`. React Router with two routes: `/` (login/signup)
-  and `/chat` (guarded; redirects to `/` without a token). In development, Vite proxies
-  `/api` to `http://localhost:5000`.
+- **Frontend:** `frontend/mentormate`. Routes: `/` (login/signup) and `/chat/:chatId?`
+  (guarded; redirects to `/` without a token). In development, Vite proxies `/api` to
+  `http://localhost:5001` (override with `API_PROXY_TARGET`).
 - **Backend:** `backend/src`. `config/config.js` loads `backend/.env` and checks it;
   `routes/` → `middleware/` (auth, validation, rate limits, errors) → `controllers/` →
-  `services/` (Gemini, TTS) and `models/` (User, Message).
+  `services/` (`gemini.js`, `history.js`, `tts.js`) and `models/` (User, Chat, Message).
 - **Security middleware:** helmet, CORS allowlist, JSON body limit 16 kB, rate limits
-  (10 requests / 15 min per IP on `/api/auth`, 30 / min on `/api/messages`), and a
-  global error handler that sends only generic messages.
+  (per IP: 10 / 15 min on `/api/auth`, 120 / min on `/api/chats`, 30 / min on sending a
+  message), and a global error handler that sends only generic messages.
 
 ## Setup
 
@@ -38,15 +44,18 @@ Requirements: Node.js 20.19+ and a MongoDB database (Atlas or local).
 ```bash
 # backend
 cd backend
-cp .env.example .env      # then fill in the values (see below)
+cp .env.example .env      # fill in the values (see below); set PORT=5001 to match the Vite proxy
 npm ci
-npm run dev               # http://localhost:5000
+npm run dev               # http://localhost:5001
 
 # frontend (second terminal)
 cd frontend/mentormate
 npm ci
-npm run dev               # http://localhost:5173, /api is proxied to :5000
+npm run dev               # http://localhost:5173, /api is proxied to :5001
 ```
+
+If the backend runs on another port, start Vite with
+`API_PROXY_TARGET=http://localhost:<port> npm run dev`.
 
 ## Environment variables (`backend/.env`)
 
@@ -54,15 +63,22 @@ npm run dev               # http://localhost:5173, /api is proxied to :5000
 |---|---|---|---|
 | `MONGO_URI` | yes | — | MongoDB connection string. The server refuses to start without it. |
 | `JWT_SECRET` | yes | — | Secret for signing JWTs. Use a long random value. The server refuses to start without it. |
-| `PORT` | no | `5000` | Port the API listens on. |
+| `PORT` | no | `5000` | Port the API listens on. The Vite dev proxy expects `5001`. |
 | `CLIENT_ORIGIN` | no | `http://localhost:5173` | CORS allowlist; comma-separated list of allowed origins. |
 | `TRUST_PROXY` | no | unset (trust no proxy) | Express `trust proxy`. Set it when the API runs behind a reverse proxy (e.g. Nginx) so `req.ip` and the per-IP rate limits use the real client IP: `1` (one proxy hop) or `loopback` (proxy on the same host). Avoid `true`: it trusts any `X-Forwarded-For`, so clients can dodge rate limits. |
-| `GEMINI_API_KEY` | for chat | — | Google AI Studio key. Sent in the `x-goog-api-key` header. Without it `POST /api/messages` returns 502. |
-| `GEMINI_MODEL` | no | `gemini-3.6-flash` | Gemini model name. Check available models with the ListModels endpoint. |
+| `GEMINI_API_KEY` | for chat | — | Google AI Studio key. Sent in the `x-goog-api-key` header. Without it sending a message returns 502. |
+| `GEMINI_MODEL` | no | `gemini-3.5-flash-lite` | Gemini model name. Check available models with the ListModels endpoint. |
+| `HISTORY_LIMIT` | no | `10` | How many previous messages of the chat are sent to Gemini as context. |
+| `MAX_HISTORY_CHARS` | no | `8000` | Character cap on that history; older messages beyond it are dropped. |
+| `GEMINI_TIMEOUT_MS` | no | `20000` | Timeout for each Gemini attempt. |
+| `GEMINI_MAX_ATTEMPTS` | no | `3` | Attempts per message, including the first (see "Retry"). |
 | `OPENAI_API_KEY` | for server audio | — | OpenAI key for TTS. Without it, replies have no server audio and the browser speaks them. |
 | `TTS_ENABLED` | no | `true` | Set to `false` to skip OpenAI TTS (browser speech is used instead). |
 | `TTS_MODEL` | no | `tts-1` | OpenAI TTS model. **OpenAI has scheduled `tts-1` to shut down on 2027-01-06**; change this before then. |
 | `TTS_VOICE` | no | `nova` | OpenAI TTS voice. |
+| `TTS_TIMEOUT_MS` | no | `15000` | Timeout for the single TTS request. |
+
+Frontend (shell environment when running Vite): `API_PROXY_TARGET`, default `http://localhost:5001`.
 
 ## Scripts
 
@@ -79,39 +95,87 @@ npm run dev               # http://localhost:5173, /api is proxied to :5000
 
 ## API
 
-| Method | Path | Auth | Body | Response |
-|---|---|---|---|---|
-| POST | `/api/auth/signup` | — | `username` (3–30), `email`, `password` (8–128) | 201 `{ token, user }`; 409 if the account exists |
-| POST | `/api/auth/login` | — | `email`, `password` (non-empty) | 200 `{ token, user }`; 401 `Invalid email or password` |
-| GET | `/api/messages` | Bearer JWT | — | All of the user's messages, oldest first |
-| POST | `/api/messages` | Bearer JWT | `text` (1–2000 after trimming) | 200 `{ userMessage, mentorMessage, audio }` (`audio` is base64 mp3 or `null`); 502 if Gemini fails (nothing is saved) |
+All `/api/chats` routes need `Authorization: Bearer <JWT>`. On `:id` routes, a malformed id
+returns **400**, and a chat that doesn't exist **or belongs to another user** returns
+**404 `Chat not found`**.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| POST | `/api/auth/signup` | `username` (3–30), `email`, `password` (8–128) | 201 `{ token, user }`; 409 if the account exists |
+| POST | `/api/auth/login` | `email`, `password` (non-empty) | 200 `{ token, user }`; 401 `Invalid email or password` |
+| POST | `/api/chats` | — | 201 `{ chat: { _id, title: "New chat", createdAt, updatedAt } }` |
+| GET | `/api/chats` | — | 200 `{ chats: [...] }`: my 20 most recently active chats, newest first |
+| GET | `/api/chats/:id` | — | 200 `{ chat, messages: [{ _id, role: "user" \| "model", content, createdAt }] }`, oldest first |
+| POST | `/api/chats/:id/messages` | `content` (1–2000 after trimming) | 200 `{ chat, userMessage, modelMessage, audio }` (`audio` is base64 mp3 or `null`); 502 `The mentor is unavailable right now. Please try again.` if Gemini fails (nothing is saved) |
+| DELETE | `/api/chats/:id` | — | 204; the chat and its messages are deleted |
 
 Validation errors return 400 `{ error: "Invalid input", details: [{ field, message }] }`.
 
+## How history and context work
+
+- **Storage:** each chat is a `Chat` document (`userId`, `title`, `createdAt`, `updatedAt`);
+  each message is a `Message` (`chatId`, `role` `user` | `model`, `content`, `createdAt`).
+  Indexes: `Chat { userId, updatedAt }`, `Message { chatId, createdAt }`.
+- **Title:** set from the first 40 characters of the chat's first user message.
+- **Context sent to Gemini:** the chat's last `HISTORY_LIMIT` messages, oldest first, as
+  `contents` with roles `user` / `model`, followed by the new user message. Whole messages
+  are kept from newest to oldest while their total length fits in `MAX_HISTORY_CHARS`; a
+  leading `model` turn is dropped so the conversation starts with `user`. The mentor
+  persona is sent in `system_instruction`, never in `contents`. Messages older than that
+  window are not sent, so the mentor can forget early details of long chats.
+- **Saving:** Gemini is called first. Only after it succeeds are the user message and the
+  reply saved, and the chat's `updatedAt` bumped (which moves it to the top of the list).
+  A failed call saves nothing.
+- **Retry:** a Gemini call is retried on timeouts, network errors and HTTP 429/500/503,
+  up to `GEMINI_MAX_ATTEMPTS` attempts with about 1 s and then 2 s of backoff (plus up to
+  250 ms of jitter). Other errors (400/401/403/404, an empty reply) are not retried. Each
+  failed attempt is logged with its number and HTTP status; the key and the prompt are
+  never logged.
+- **Timeouts:** with default settings the backend's worst case is about 79 s
+  (3 × 20 s Gemini + ~3.5 s backoff + 15 s TTS). The frontend waits 100 s for a reply; if it
+  gives up first, it reloads the chat so a reply saved late still appears. Raise the
+  frontend's `SEND_TIMEOUT_MS` (`src/api/chats.js`) if you raise the backend timeouts.
+- **Voice:** only a reply received in the current session is played, once. Opening a chat
+  or refreshing the page never plays or speaks anything, and stored history has no audio.
+
+### Messages from before chats existed
+
+Phase 1 stored messages as `{ userId, text, isMentor }` with no `chatId`. They stay in the
+`messages` collection but are ignored: every query filters on `chatId`, so they never
+appear in the app or reach Gemini. To remove them, run once in `mongosh`:
+
+```js
+db.messages.deleteMany({ chatId: { $exists: false } })
+```
+
 ## Status
 
+See [CLAIMS.md](CLAIMS.md) for what has been verified and how.
+
 ### Implemented
-- Signup and login with bcrypt-hashed passwords and 1-hour JWTs; `/chat` route guard; logout.
-- Gemini chat with a fixed mentor system prompt.
-- Messages are saved only after Gemini succeeds (no orphan user messages on a failed call).
-- OpenAI TTS audio, played once per reply; browser `speechSynthesis` fallback when TTS is
-  disabled, fails, or playback is blocked.
+- Signup and login with bcrypt-hashed passwords and 1-hour JWTs; route guard; logout.
+- Chats per user: create, list (20 most recent), reopen, delete; owner checks (404 for
+  other users' chats).
+- Gemini replies with the recent conversation as context and the persona in
+  `system_instruction`; retry with backoff on transient failures.
+- Messages are saved only after Gemini succeeds.
+- OpenAI TTS audio for new replies, played once; browser `speechSynthesis` fallback.
 - Voice input via the browser's SpeechRecognition (Chrome/Edge/Safari only).
 - Input validation, CORS allowlist, helmet, rate limiting, generic error responses,
   startup checks for required env vars.
 
 ### Not implemented / known limitations
-- **No conversation context:** each message is sent to Gemini on its own; earlier messages
-  are not included.
-- **No separate chats:** there is no Chat model; each user has one flat message history.
-  There is no "recent chats" list or way to start a new chat.
 - **Token stored in `localStorage`:** readable by any script on the page, so an XSS bug
   would expose it. There are no refresh tokens; after 1 hour the user must log in again.
-- **Audio is not stored:** reloading the page loses the audio for past replies.
+- **Limited context:** only the last `HISTORY_LIMIT` messages (and at most
+  `MAX_HISTORY_CHARS` characters) are sent; there is no summarising of older messages.
+- **Chat list:** only the 20 most recent chats are listed; no pagination, search or rename.
+- **Audio is not stored:** history and reloaded chats have no audio.
+- **No streaming:** the reply appears all at once after Gemini (and TTS) finish.
 - **Rate limits are in memory:** per process, reset on restart, and not shared between
   multiple instances.
 - **Saving is not transactional:** the user message and reply are inserted together but
-  not in a transaction; a database error between the two writes could leave one.
+  not in a transaction.
 - **No tests** and no CI.
 - **No deployment setup:** no Dockerfile, Nginx, PM2 or production config. In production
   the frontend `dist/` must be served and `/api` routed to the backend by your own setup.

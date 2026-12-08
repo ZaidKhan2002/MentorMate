@@ -18,7 +18,7 @@ const synthesizeSpeech = async (text) => {
     {
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.tts.apiKey}` },
       responseType: 'arraybuffer',
-      timeout: 60000,
+      timeout: config.tts.timeoutMs,
     }
   );
   return Buffer.from(data).toString('base64');

@@ -1,6 +1,7 @@
 // Logs server-side errors without leaking secrets. Axios errors carry the
-// request config (including API-key headers), so only a summary is logged:
-// HTTP status, axios code, and the upstream error code/type (not its text).
+// request config (including API-key headers and the prompt), so only a
+// summary is logged: HTTP status, axios code, and the upstream error
+// code/type (not its text).
 const upstreamReason = (data) => {
   let body = data;
   // TTS uses responseType 'arraybuffer', so error bodies arrive as bytes.
@@ -16,14 +17,23 @@ const upstreamReason = (data) => {
   return [e.status, e.code, e.type].filter((v) => v !== undefined && v !== null && v !== '').join('/');
 };
 
-const logError = (context, err) => {
+// One-line, secret-free description of an error.
+const summarizeError = (err) => {
   if (err && err.isAxiosError) {
     const status = err.response ? err.response.status : 'no-response';
     const reason = err.response ? upstreamReason(err.response.data) : '';
-    console.error(`[${context}] upstream request failed: status=${status} code=${err.code || ''} ${reason}`.trim());
+    return `status=${status} code=${err.code || ''} ${reason}`.trim();
+  }
+  return err && err.message ? err.message : String(err);
+};
+
+const logError = (context, err) => {
+  if (err && err.isAxiosError) {
+    console.error(`[${context}] upstream request failed: ${summarizeError(err)}`);
     return;
   }
   console.error(`[${context}]`, err && err.stack ? err.stack : err);
 };
 
 module.exports = logError;
+module.exports.summarizeError = summarizeError;

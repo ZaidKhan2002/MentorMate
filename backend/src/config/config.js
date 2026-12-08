@@ -29,6 +29,16 @@ const parseTrustProxy = (value) => {
   return v;
 };
 
+// Positive integer from env, or the fallback (with a warning if set but invalid).
+const parsePositiveInt = (name, fallback) => {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === '') return fallback;
+  const n = Number(raw.trim());
+  if (Number.isInteger(n) && n > 0) return n;
+  console.warn(`Warning: ${name} must be a positive integer; using default ${fallback}.`);
+  return fallback;
+};
+
 const config = {
   port: Number(process.env.PORT) || 5000,
   mongoUri: process.env.MONGO_URI,
@@ -41,8 +51,15 @@ const config = {
   trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
   gemini: {
     apiKey: process.env.GEMINI_API_KEY,
-    // gemini-1.5-flash is retired. Default chosen from ListModels on 2026-12-07.
-    model: (process.env.GEMINI_MODEL || 'gemini-3.6-flash').trim(),
+    // gemini-1.5-flash is retired and gemini-2.5-flash is closed to new users.
+    model: (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim(),
+    // Context: last N messages of the chat, capped at this many characters.
+    historyLimit: parsePositiveInt('HISTORY_LIMIT', 10),
+    maxHistoryChars: parsePositiveInt('MAX_HISTORY_CHARS', 8000),
+    // Retry: per-attempt timeout and attempt count. Worst case with defaults:
+    // 3 x 20 s + ~1 s + ~2 s backoff = ~63.5 s (frontend waits 100 s).
+    timeoutMs: parsePositiveInt('GEMINI_TIMEOUT_MS', 20000),
+    maxAttempts: parsePositiveInt('GEMINI_MAX_ATTEMPTS', 3),
   },
   tts: {
     enabled: parseBool(process.env.TTS_ENABLED, true),
@@ -51,6 +68,8 @@ const config = {
     // Point TTS_MODEL at a supported model before then.
     model: (process.env.TTS_MODEL || 'tts-1').trim(),
     voice: (process.env.TTS_VOICE || 'nova').trim(),
+    // Single attempt, after Gemini. Backend worst case: ~63.5 s + 15 s = ~79 s.
+    timeoutMs: parsePositiveInt('TTS_TIMEOUT_MS', 15000),
   },
 };
 

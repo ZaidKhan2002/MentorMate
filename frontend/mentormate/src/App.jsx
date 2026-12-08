@@ -10,8 +10,10 @@ function App() {
       <Router>
         <Routes>
           <Route path="/" element={<AuthPage />} />
+          {/* One route (optional segment) so ChatPage is not remounted when a
+              new chat gets its id after the first message. */}
           <Route
-            path="/chat"
+            path="/chat/:chatId?"
             element={
               <ProtectedRoute>
                 <ChatPage />

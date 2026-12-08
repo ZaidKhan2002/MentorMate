@@ -7,8 +7,9 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
     // In development, forward API calls to the Express backend.
+    // Set API_PROXY_TARGET to point at a backend on another port.
     proxy: {
-      '/api': 'http://localhost:5001',
+      '/api': process.env.API_PROXY_TARGET || 'http://localhost:5001',
     },
   },
 })
