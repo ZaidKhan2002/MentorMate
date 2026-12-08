@@ -14,8 +14,12 @@ const loginSchema = z.object({
   password: z.string().min(1, 'Password is required'),
 });
 
-const messageSchema = z.object({
-  text: z.string().trim().min(1, 'Message must be 1-2000 characters').max(2000, 'Message must be 1-2000 characters'),
+const chatIdParams = z.object({
+  id: z.string().regex(/^[a-f\d]{24}$/i, 'Invalid chat id'),
 });
 
-module.exports = { signupSchema, loginSchema, messageSchema };
+const sendMessageSchema = z.object({
+  content: z.string().trim().min(1, 'Message must be 1-2000 characters').max(2000, 'Message must be 1-2000 characters'),
+});
+
+module.exports = { signupSchema, loginSchema, chatIdParams, sendMessageSchema };

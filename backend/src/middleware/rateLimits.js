@@ -11,7 +11,9 @@ const make = (windowMs, limit) =>
 
 // /api/auth: 10 requests per 15 minutes per IP.
 const authLimiter = make(15 * 60 * 1000, 10);
-// /api/messages: 30 requests per minute per IP.
-const messagesLimiter = make(60 * 1000, 30);
+// /api/chats (list, open, create, delete): 120 requests per minute per IP.
+const chatsLimiter = make(60 * 1000, 120);
+// POST /api/chats/:id/messages (calls Gemini and TTS): 30 per minute per IP.
+const sendLimiter = make(60 * 1000, 30);
 
-module.exports = { authLimiter, messagesLimiter };
+module.exports = { authLimiter, chatsLimiter, sendLimiter };

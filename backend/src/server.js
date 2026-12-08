@@ -4,8 +4,8 @@ const cors = require('cors');
 const helmet = require('helmet');
 const connectDB = require('./utils/db');
 const authRoutes = require('./routes/authRoutes');
-const messageRoutes = require('./routes/messageRoutes');
-const { authLimiter, messagesLimiter } = require('./middleware/rateLimits');
+const chatRoutes = require('./routes/chatRoutes');
+const { authLimiter, chatsLimiter } = require('./middleware/rateLimits');
 const { notFound, errorHandler } = require('./middleware/errorHandler');
 
 const app = express();
@@ -18,7 +18,7 @@ app.use(cors({ origin: config.clientOrigins }));
 app.use(express.json({ limit: '16kb' }));
 
 app.use('/api/auth', authLimiter, authRoutes);
-app.use('/api/messages', messagesLimiter, messageRoutes);
+app.use('/api/chats', chatsLimiter, chatRoutes);
 
 app.use(notFound);
 app.use(errorHandler);
