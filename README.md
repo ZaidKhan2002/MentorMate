@@ -30,7 +30,8 @@ ChatPage
 - **Frontend:** `frontend/mentormate`. Routes: `/` (login/signup) and `/chat/:chatId?`
   (guarded; redirects to `/` without a token). In development, Vite proxies `/api` to
   `http://localhost:5001` (override with `API_PROXY_TARGET`).
-- **Backend:** `backend/src`. `config/config.js` loads `backend/.env` and checks it;
+- **Backend:** `backend/src`. `app.js` builds the Express app and `server.js` connects to
+  MongoDB and starts it. `config/config.js` loads `backend/.env` and checks it;
   `routes/` → `middleware/` (auth, validation, rate limits, errors) → `controllers/` →
   `services/` (`gemini.js`, `history.js`, `tts.js`) and `models/` (User, Chat, Message).
 - **Security middleware:** helmet, CORS allowlist, JSON body limit 16 kB, rate limits
@@ -72,11 +73,15 @@ If the backend runs on another port, start Vite with
 | `MAX_HISTORY_CHARS` | no | `8000` | Character cap on that history; older messages beyond it are dropped. |
 | `GEMINI_TIMEOUT_MS` | no | `20000` | Timeout for each Gemini attempt. |
 | `GEMINI_MAX_ATTEMPTS` | no | `3` | Attempts per message, including the first (see "Retry"). |
+| `GEMINI_RETRY_BASE_MS` | no | `1000` | Retry backoff base: waits about this long, then twice as long, plus up to 25 % jitter. |
 | `OPENAI_API_KEY` | for server audio | — | OpenAI key for TTS. Without it, replies have no server audio and the browser speaks them. |
 | `TTS_ENABLED` | no | `true` | Set to `false` to skip OpenAI TTS (browser speech is used instead). |
 | `TTS_MODEL` | no | `tts-1` | OpenAI TTS model. **OpenAI has scheduled `tts-1` to shut down on 2027-01-06**; change this before then. |
 | `TTS_VOICE` | no | `nova` | OpenAI TTS voice. |
 | `TTS_TIMEOUT_MS` | no | `15000` | Timeout for the single TTS request. |
+| `AUTH_RATE_LIMIT` | no | `10` | Requests per IP per 15 minutes to `/api/auth`. |
+| `CHATS_RATE_LIMIT` | no | `120` | Requests per IP per minute to `/api/chats`. |
+| `SEND_RATE_LIMIT` | no | `30` | Messages sent per IP per minute (each calls Gemini and TTS). |
 
 Frontend (shell environment when running Vite): `API_PROXY_TARGET`, default `http://localhost:5001`.
 
@@ -88,6 +93,7 @@ Frontend (shell environment when running Vite): `API_PROXY_TARGET`, default `htt
 | `backend` | `npm run dev` | Run with nodemon (restarts on change). |
 | `backend` | `npm run build` | Syntax-check every file in `src/` (`node --check`); there is no compile step. |
 | `backend` | `npm run lint` | ESLint. |
+| `backend` | `npm test` | Jest test suite (see "Testing"). No `.env` or keys needed. |
 | `frontend/mentormate` | `npm run dev` | Vite dev server with `/api` proxy. |
 | `frontend/mentormate` | `npm run build` | Production build into `dist/`. |
 | `frontend/mentormate` | `npm run lint` | ESLint. |
@@ -148,6 +154,49 @@ appear in the app or reach Gemini. To remove them, run once in `mongosh`:
 db.messages.deleteMany({ chatId: { $exists: false } })
 ```
 
+## Testing
+
+```bash
+cd backend
+npm ci
+npm test            # ~5 s; add -- --runInBand to run files one at a time
+```
+
+`npm test` needs no `.env`, no keys and no network. It runs 116 tests (Jest + Supertest)
+against the real Express app and real Mongoose models:
+
+- **Database:** [mongodb-memory-server](https://github.com/typegoose/mongodb-memory-server)
+  starts a throwaway MongoDB in memory for the run. Each test file gets its own database.
+  The MongoDB binary is downloaded on the first run and cached.
+- **Gemini and OpenAI are mocked at the HTTP layer** with [nock](https://github.com/nock/nock),
+  so the real `services/gemini.js` and `services/tts.js` run: request bodies, headers,
+  the retry loop and the timeouts are all exercised; only the remote servers are fake. All
+  other network access is blocked, so a test can't reach a real API by accident.
+- **Configuration:** `backend/.env` is never read under test (`NODE_ENV=test`).
+  `tests/setupEnv.js` sets fake keys, a 5 ms retry backoff and 200 ms timeouts so the
+  suite is fast, and high rate limits. `rate-limit.test.js` uses the real defaults.
+
+| Area | File | Tests |
+|---|---|---|
+| Signup/login validation, duplicate users, generic login error, JWT required on every chat route | `auth.test.js` | 46 |
+| Another user's chat is 404; malformed id is 400; data unchanged | `ownership.test.js` | 11 |
+| Saving and loading, failed Gemini saves nothing, titles, list order and limit, delete | `persistence.test.js` | 10 |
+| History sent to Gemini, persona only in `system_instruction` | `context.test.js` | 4 |
+| `HISTORY_LIMIT` and `MAX_HISTORY_CHARS` end to end | `context-limits.test.js` | 5 |
+| Retry: which errors retry, attempt counts, recovery, no secrets in logs | `retry.test.js` | 14 |
+| Message and signup validation, unknown fields stripped, body limits | `validation.test.js` | 15 |
+| TTS success and failure, TTS disabled | `tts.test.js`, `tts-disabled.test.js` | 5 |
+| Phase 1 messages without `chatId` never surface | `legacy.test.js` | 1 |
+| Rate limits at the real defaults | `rate-limit.test.js` | 1 |
+| Startup guards (missing env, unreachable database) | `startup.test.js` | 4 |
+
+**CI:** `.github/workflows/ci.yml` runs install, lint, build and `npm test` for the backend,
+and install, lint and build for the frontend, on every push and pull request. It needs no
+secrets.
+
+The frontend has no automated tests yet; its behaviour was checked by hand in headless
+Chrome (see [CLAIMS.md](CLAIMS.md)).
+
 ## Status
 
 See [CLAIMS.md](CLAIMS.md) for what has been verified and how.
@@ -176,7 +225,8 @@ See [CLAIMS.md](CLAIMS.md) for what has been verified and how.
   multiple instances.
 - **Saving is not transactional:** the user message and reply are inserted together but
   not in a transaction.
-- **No tests** and no CI.
+- **Tests cover the backend only:** the frontend has no automated tests, and no test
+  calls the real Gemini or OpenAI APIs.
 - **No deployment setup:** no Dockerfile, Nginx, PM2 or production config. In production
   the frontend `dist/` must be served and `/api` routed to the backend by your own setup.
 - **TTS model:** the default `tts-1` is scheduled to shut down on 2027-01-06.
