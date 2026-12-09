@@ -82,6 +82,17 @@ How it was checked:
 | 34 | Error states: sidebar error plus Retry, thread error plus Retry (both recover), and "Chat not found." for an unknown id | verified (stub API) | Stub 500s and 404; screenshots |
 | 35 | The frontend gives up after 100 s, shows "taking longer than expected", reloads the chat to show the late-saved reply, then clears the notice | verified (stub API) | Notice appeared at 100.2 s; the reply was shown and the notice cleared |
 
+## Deploy config (checked 2026-12-09)
+Checked locally only. No Render or Vercel account was used.
+
+| # | Claim | Status | Evidence |
+|---|---|---|---|
+| 36 | `GET /health` returns 200 `{"status":"ok"}` with MongoDB connected and 503 `{"status":"unavailable"}` without it. It needs no auth, isn't rate-limited and isn't under `/api` | verified | `health.test.js` (4 tests); full suite now **120 passed, 0 failed** |
+| 37 | With `NODE_ENV=production` (as in `render.yaml`), `npm ci` installs only runtime dependencies | verified | Fresh clone in `/tmp`: 118 packages. jest, supertest, nock, mongodb-memory-server, eslint and nodemon were not installed, and no test MongoDB was downloaded |
+| 38 | The production install starts with the demo settings and serves the API | verified | Fresh clone, `NODE_ENV=production PORT=10000 TRUST_PROXY=1 TTS_ENABLED=false`, against a temporary local MongoDB. It connected before listening; `/health` returned 200; `/api/chats` without a token returned 401; signup returned 201 (native `bcrypt` works); helmet headers were present |
+| 39 | `/health` reports a lost database | verified | Same run: after the temporary MongoDB was stopped, `/health` returned 503 `{"status":"unavailable"}` |
+| 40 | `render.yaml` uses only documented Blueprint fields and has no secret values; `vercel.json` is valid JSON | verified | Parsed both files. Service keys were checked against Render's Blueprint reference. Secrets are `sync: false` or `generateValue` |
+
 ### Unverified (not yet checked)
 - **8b:** a new reply played from OpenAI mp3. The OpenAI account balance is 0.
 - Voice input (SpeechRecognition) in a real browser; it can't be driven in headless Chrome.
@@ -91,3 +102,9 @@ How it was checked:
   clone, but the workflow hasn't run on GitHub yet (not pushed).
 - The frontend checks above against the real backend. They were run against a stub API;
   the Phase 2 browser run against the real backend covered only claims 7, 8a and 11.
+- **Deploy (Render + Vercel):**
+  - Render accepting the Blueprint, building, and passing the `/health` check.
+  - Vercel's `/api/*` rewrite to Render and the `index.html` fallback.
+  - The real client IP behind Vercel and Render (`TRUST_PROXY`; see README "Deploy").
+  - Cold-start time.
+  - Atlas reachable from Render with `0.0.0.0/0`.
