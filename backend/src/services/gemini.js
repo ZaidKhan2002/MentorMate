@@ -18,8 +18,11 @@ const isRetryable = (err) => {
 };
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-// ~1 s, then ~2 s, ... plus up to 250 ms of jitter.
-const backoffMs = (attempt) => 1000 * 2 ** (attempt - 1) + Math.floor(Math.random() * 250);
+// base, then 2x base, ... plus up to 25% of base as jitter (defaults: ~1 s, ~2 s, +0-250 ms).
+const backoffMs = (attempt) => {
+  const base = config.gemini.retryBaseMs;
+  return base * 2 ** (attempt - 1) + Math.floor(Math.random() * base * 0.25);
+};
 
 // The persona goes in system_instruction, never in contents. contents is the
 // capped history (roles 'user' / 'model') followed by the new user message.

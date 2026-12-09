@@ -11,6 +11,13 @@ const ChatPage = () => {
   const { chatId } = useParams();
   const { logout } = useAuth();
   const navigate = useNavigate();
+  // useNavigate() returns a new function after every route change. Callbacks
+  // that effects depend on read it from a ref, so changing chats doesn't
+  // re-run the list/thread effects (extra GET /api/chats on every click).
+  const navigateRef = useRef(navigate);
+  useEffect(() => {
+    navigateRef.current = navigate;
+  }, [navigate]);
 
   const [chats, setChats] = useState([]);
   const [chatsStatus, setChatsStatus] = useState('loading');
@@ -28,6 +35,7 @@ const ChatPage = () => {
   const activeChatIdRef = useRef(chatId ?? null);
   const loadedChatIdRef = useRef(null); // chat whose messages are already in state
   const audioRef = useRef(null);
+  const recoveringRef = useRef(false); // reloading a chat after a send timed out
 
   const stopVoice = useCallback(() => {
     audioRef.current?.pause();
@@ -55,9 +63,9 @@ const ChatPage = () => {
     if (err?.response?.status !== 401) return false;
     stopVoice();
     logout();
-    navigate('/');
+    navigateRef.current('/');
     return true;
-  }, [logout, navigate, stopVoice]);
+  }, [logout, stopVoice]);
 
   // Stop any voice when leaving the page.
   useEffect(() => stopVoice, [stopVoice]);
@@ -102,6 +110,15 @@ const ChatPage = () => {
         loadedChatIdRef.current = chatId;
         setMessages(data.messages);
         setThreadStatus('ready');
+        if (recoveringRef.current) {
+          // After a send timeout: clear the notice if the reply has been saved.
+          recoveringRef.current = false;
+          setSendError(
+            data.messages.at(-1)?.role === 'model'
+              ? ''
+              : 'The mentor is still working on it. Open this chat again in a moment to see the reply.'
+          );
+        }
       })
       .catch((err) => {
         if (cancelled || handleAuthError(err)) return;
@@ -174,6 +191,7 @@ const ChatPage = () => {
         // The backend may still save the reply: reload the chat to pick it up.
         if (stillHere) {
           setSendError('The reply is taking longer than expected. Reloading this chat…');
+          recoveringRef.current = true;
           retryThread();
         }
         loadChats();

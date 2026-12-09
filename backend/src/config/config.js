@@ -3,7 +3,11 @@
 const path = require('path');
 
 // backend/.env, regardless of the working directory the server is started from.
-require('dotenv').config({ path: path.join(__dirname, '..', '..', '.env'), quiet: true });
+// Skipped under tests (Jest sets NODE_ENV=test): tests set their own env and
+// must never read real keys from .env.
+if (process.env.NODE_ENV !== 'test') {
+  require('dotenv').config({ path: path.join(__dirname, '..', '..', '.env'), quiet: true });
+}
 
 const REQUIRED = ['MONGO_URI', 'JWT_SECRET'];
 const missing = REQUIRED.filter((name) => !process.env[name] || !process.env[name].trim());
@@ -60,6 +64,14 @@ const config = {
     // 3 x 20 s + ~1 s + ~2 s backoff = ~63.5 s (frontend waits 100 s).
     timeoutMs: parsePositiveInt('GEMINI_TIMEOUT_MS', 20000),
     maxAttempts: parsePositiveInt('GEMINI_MAX_ATTEMPTS', 3),
+    // Backoff base: waits ~base, then ~2x base, plus up to 25% jitter.
+    retryBaseMs: parsePositiveInt('GEMINI_RETRY_BASE_MS', 1000),
+  },
+  // Requests per IP per window (see middleware/rateLimits.js).
+  rateLimits: {
+    auth: parsePositiveInt('AUTH_RATE_LIMIT', 10), // per 15 minutes
+    chats: parsePositiveInt('CHATS_RATE_LIMIT', 120), // per minute
+    send: parsePositiveInt('SEND_RATE_LIMIT', 30), // per minute
   },
   tts: {
     enabled: parseBool(process.env.TTS_ENABLED, true),
